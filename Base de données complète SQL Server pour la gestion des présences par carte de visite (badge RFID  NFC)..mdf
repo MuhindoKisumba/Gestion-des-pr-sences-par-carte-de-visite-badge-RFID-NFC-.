@@ -1,0 +1,192 @@
+/* ============================================================
+   BASE DE DONNÉES : GESTION DES PRESENCES AVEC CARTE DE VISITE
+   SGBD : MICROSOFT SQL SERVER
+   ============================================================ */
+
+CREATE DATABASE GestionPresenceCarte;
+GO
+
+USE GestionPresenceCarte;
+GO
+
+/* ============================================================
+   TABLE : Departements
+   ============================================================ */
+CREATE TABLE Departements (
+    DepartementID INT IDENTITY(1,1) PRIMARY KEY,
+    NomDepartement VARCHAR(100) NOT NULL,
+    Description VARCHAR(255),
+    DateCreation DATETIME DEFAULT GETDATE()
+);
+GO
+
+/* ============================================================
+   TABLE : Employes
+   ============================================================ */
+CREATE TABLE Employes (
+    EmployeID INT IDENTITY(1,1) PRIMARY KEY,
+    Matricule VARCHAR(50) UNIQUE NOT NULL,
+    Nom VARCHAR(100) NOT NULL,
+    Prenom VARCHAR(100) NOT NULL,
+    Sexe CHAR(1) CHECK (Sexe IN ('M','F')),
+    DateNaissance DATE,
+    Telephone VARCHAR(20),
+    Email VARCHAR(150),
+    Adresse VARCHAR(255),
+    Photo VARBINARY(MAX),
+    DepartementID INT,
+    DateEmbauche DATE,
+    Statut VARCHAR(50) DEFAULT 'ACTIF', -- ACTIF / SUSPENDU / DEMISSION
+    DateCreation DATETIME DEFAULT GETDATE(),
+
+    CONSTRAINT FK_Employe_Departement 
+    FOREIGN KEY (DepartementID) REFERENCES Departements(DepartementID)
+);
+GO
+
+/* ============================================================
+   TABLE : Cartes (Carte de visite RFID / NFC)
+   ============================================================ */
+CREATE TABLE Cartes (
+    CarteID INT IDENTITY(1,1) PRIMARY KEY,
+    UIDCarte VARCHAR(100) UNIQUE NOT NULL, -- Numéro unique RFID
+    EmployeID INT NOT NULL,
+    DateAttribution DATETIME DEFAULT GETDATE(),
+    DateExpiration DATE,
+    EtatCarte VARCHAR(50) DEFAULT 'ACTIVE', -- ACTIVE / BLOQUEE / PERDUE
+    CONSTRAINT FK_Carte_Employe 
+    FOREIGN KEY (EmployeID) REFERENCES Employes(EmployeID)
+);
+GO
+
+/* ============================================================
+   TABLE : Terminaux (Pointage)
+   ============================================================ */
+CREATE TABLE Terminaux (
+    TerminalID INT IDENTITY(1,1) PRIMARY KEY,
+    NomTerminal VARCHAR(100),
+    Localisation VARCHAR(150),
+    AdresseIP VARCHAR(50),
+    DateInstallation DATETIME DEFAULT GETDATE(),
+    Etat VARCHAR(50) DEFAULT 'ACTIF'
+);
+GO
+
+/* ============================================================
+   TABLE : Presences
+   ============================================================ */
+CREATE TABLE Presences (
+    PresenceID BIGINT IDENTITY(1,1) PRIMARY KEY,
+    EmployeID INT NOT NULL,
+    CarteID INT NOT NULL,
+    TerminalID INT NOT NULL,
+    DateHeurePassage DATETIME DEFAULT GETDATE(),
+    TypePassage VARCHAR(10) CHECK (TypePassage IN ('ENTREE','SORTIE')),
+    
+    CONSTRAINT FK_Presence_Employe 
+    FOREIGN KEY (EmployeID) REFERENCES Employes(EmployeID),
+
+    CONSTRAINT FK_Presence_Carte 
+    FOREIGN KEY (CarteID) REFERENCES Cartes(CarteID),
+
+    CONSTRAINT FK_Presence_Terminal 
+    FOREIGN KEY (TerminalID) REFERENCES Terminaux(TerminalID)
+);
+GO
+
+/* ============================================================
+   TABLE : HorairesTravail
+   ============================================================ */
+CREATE TABLE HorairesTravail (
+    HoraireID INT IDENTITY(1,1) PRIMARY KEY,
+    EmployeID INT NOT NULL,
+    HeureEntree TIME NOT NULL,
+    HeureSortie TIME NOT NULL,
+    JourSemaine VARCHAR(20), -- Lundi, Mardi...
+    CONSTRAINT FK_Horaire_Employe 
+    FOREIGN KEY (EmployeID) REFERENCES Employes(EmployeID)
+);
+GO
+
+/* ============================================================
+   TABLE : UtilisateursSysteme (Administration)
+   ============================================================ */
+CREATE TABLE UtilisateursSysteme (
+    UserID INT IDENTITY(1,1) PRIMARY KEY,
+    NomUtilisateur VARCHAR(100) UNIQUE NOT NULL,
+    MotDePasseHash VARCHAR(255) NOT NULL,
+    RoleUser VARCHAR(50) CHECK (RoleUser IN ('ADMIN','RH','DIRECTION')),
+    DerniereConnexion DATETIME,
+    Actif BIT DEFAULT 1,
+    DateCreation DATETIME DEFAULT GETDATE()
+);
+GO
+
+/* ============================================================
+   TABLE : JournalAudit
+   ============================================================ */
+CREATE TABLE JournalAudit (
+    AuditID BIGINT IDENTITY(1,1) PRIMARY KEY,
+    ActionEffectuee VARCHAR(255),
+    TableConcernee VARCHAR(100),
+    Utilisateur VARCHAR(100),
+    DateAction DATETIME DEFAULT GETDATE(),
+    AdresseIP VARCHAR(50)
+);
+GO
+
+/* ============================================================
+   TRIGGER : Empêcher pointage si carte bloquée
+   ============================================================ */
+CREATE TRIGGER TR_VerifierCarteActive
+ON Presences
+INSTEAD OF INSERT
+AS
+BEGIN
+    IF EXISTS (
+        SELECT 1
+        FROM Inserted i
+        JOIN Cartes c ON i.CarteID = c.CarteID
+        WHERE c.EtatCarte <> 'ACTIVE'
+    )
+    BEGIN
+        RAISERROR('Carte bloquée ou invalide !',16,1);
+        RETURN;
+    END
+
+    INSERT INTO Presences (EmployeID, CarteID, TerminalID, DateHeurePassage, TypePassage)
+    SELECT EmployeID, CarteID, TerminalID, DateHeurePassage, TypePassage
+    FROM Inserted;
+END;
+GO
+
+/* ============================================================
+   VUE : Vue complète des présences
+   ============================================================ */
+CREATE VIEW Vue_PresenceComplete AS
+SELECT 
+    p.PresenceID,
+    e.Matricule,
+    e.Nom,
+    e.Prenom,
+    d.NomDepartement,
+    p.DateHeurePassage,
+    p.TypePassage,
+    t.NomTerminal,
+    t.Localisation
+FROM Presences p
+JOIN Employes e ON p.EmployeID = e.EmployeID
+JOIN Departements d ON e.DepartementID = d.DepartementID
+JOIN Terminaux t ON p.TerminalID = t.TerminalID;
+GO
+
+/* ============================================================
+   INDEX POUR PERFORMANCE
+   ============================================================ */
+CREATE INDEX IDX_Presence_Date ON Presences(DateHeurePassage);
+CREATE INDEX IDX_Employe_Matricule ON Employes(Matricule);
+GO
+
+/* ============================================================
+   FIN DU SCRIPT
+   ============================================================ */
